@@ -91,27 +91,82 @@ ${content}
 """`;
 }
 
-async function generateBatch(ai, modelName, { content, count, difficulty, avoidList }) {
+const DEFAULT_MODEL_CANDIDATES = [
+  'gemini-3.5-flash-lite',
+  'gemini-3.8-flash',
+  'gemini-2.5-flash',
+];
+
+function extractResponseText(response) {
+  if (typeof response?.text === 'string' && response.text.trim().length > 0) {
+    return response.text;
+  }
+  const parts = response?.candidates?.[0]?.content?.parts;
+  if (Array.isArray(parts)) {
+    const joined = parts
+      .map((p) => (typeof p?.text === 'string' ? p.text : ''))
+      .join('')
+      .trim();
+    if (joined.length > 0) return joined;
+  }
+  return '';
+}
+
+function isModelUnavailableError(err) {
+  const status = Number(err?.status || err?.statusCode || 0);
+  const lower = String(err?.message || '').toLowerCase();
+  return (
+    status === 404 ||
+    lower.includes('not found') ||
+    lower.includes('is not supported') ||
+    lower.includes('not available') ||
+    lower.includes('deprecated')
+  );
+}
+
+async function generateBatch(ai, modelCandidates, { content, count, difficulty, avoidList }) {
   const prompt = buildPrompt({ content, count, difficulty, avoidList });
+  let lastError = null;
 
-  const response = await ai.models.generateContent({
-    model: modelName,
-    contents: prompt,
-    config: {
-      responseMimeType: 'application/json',
-      temperature: difficulty === 'hard' ? 0.5 : 0.4,
-    },
-  });
+  for (const modelName of modelCandidates) {
+    try {
+      const response = await ai.models.generateContent({
+        model: modelName,
+        contents: prompt,
+        config: {
+          responseMimeType: 'application/json',
+          temperature: difficulty === 'hard' ? 0.5 : 0.4,
+        },
+      });
 
-  const rawText = typeof response?.text === 'string' ? response.text : '';
-  const parsed = parseJsonResponse(rawText);
-  const rawQuestions = Array.isArray(parsed) ? parsed : parsed?.questions;
+      const rawText = extractResponseText(response);
+      if (!rawText) {
+        const blockReason = response?.promptFeedback?.blockReason;
+        if (blockReason) {
+          throw new Error(`Gemini blocked this request (${blockReason}). Try a different PDF section.`);
+        }
+        throw new Error('Empty response received from Gemini AI.');
+      }
 
-  if (!Array.isArray(rawQuestions)) {
-    throw new Error('AI response did not contain a valid list of questions.');
+      const parsed = parseJsonResponse(rawText);
+      const rawQuestions = Array.isArray(parsed) ? parsed : parsed?.questions;
+
+      if (!Array.isArray(rawQuestions)) {
+        throw new Error('AI response did not contain a valid list of questions.');
+      }
+
+      return rawQuestions;
+    } catch (err) {
+      lastError = err;
+      if (isModelUnavailableError(err)) {
+        console.warn(`[generate-quiz] Model ${modelName} unavailable, trying next candidate.`);
+        continue;
+      }
+      throw err;
+    }
   }
 
-  return rawQuestions;
+  throw lastError || new Error('No available Gemini model could fulfill the request.');
 }
 
 export async function POST(request) {
@@ -168,7 +223,10 @@ export async function POST(request) {
 
     const { text: preparedText, wasTruncated } = preparePdfContext(rawText);
     const ai = new GoogleGenAI({ apiKey });
-    const modelName = process.env.GEMINI_MODEL?.trim() || 'gemini-2.5-flash';
+    const envModel = process.env.GEMINI_MODEL?.trim();
+    const modelCandidates = envModel
+      ? [envModel, ...DEFAULT_MODEL_CANDIDATES.filter((m) => m !== envModel)]
+      : DEFAULT_MODEL_CANDIDATES;
 
     // Split into balanced batches for larger question counts
     const numBatches = Math.ceil(parsedCount / BATCH_SIZE);
@@ -188,7 +246,7 @@ export async function POST(request) {
         batchDifficulty = 'mixed';
       }
 
-      const rawQuestions = await generateBatch(ai, modelName, {
+      const rawQuestions = await generateBatch(ai, modelCandidates, {
         content: chunkContent,
         count: batchTarget,
         difficulty: batchDifficulty,
@@ -263,6 +321,32 @@ export async function POST(request) {
       );
     }
 
+    if (
+      status === 404 ||
+      lower.includes('not found') ||
+      lower.includes('is not supported')
+    ) {
+      return NextResponse.json(
+        {
+          error:
+            'The configured Gemini model is not available for this API key. Try setting GEMINI_MODEL=gemini-3.5-flash-lite in your environment variables.',
+          code: 'MODEL_NOT_FOUND',
+        },
+        { status: 502 }
+      );
+    }
+
+    if (lower.includes('parse') || lower.includes('json') || lower.includes('valid list of questions')) {
+      return NextResponse.json(
+        {
+          error:
+            'Gemini AI returned an unexpected response format. Please try generating again (or try fewer questions).',
+          code: 'INVALID_AI_RESPONSE',
+        },
+        { status: 502 }
+      );
+    }
+
     if (lower.includes('timeout') || lower.includes('deadline')) {
       return NextResponse.json(
         {
@@ -273,9 +357,19 @@ export async function POST(request) {
       );
     }
 
+    // Include a brief sanitized reason (strip any accidental keys or URLs)
+    const sanitized = message
+      .replace(/AIza[0-9A-Za-z_-]{20,}/g, '[redacted]')
+      .replace(/https?:\/\/\S+/g, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 140);
+
     return NextResponse.json(
       {
-        error: 'Failed to generate quiz questions from Gemini AI. Please try again in a moment.',
+        error: sanitized
+          ? `Failed to generate quiz questions from Gemini AI (${sanitized}).`
+          : 'Failed to generate quiz questions from Gemini AI. Please try again in a moment.',
         code: 'GENERATION_FAILED',
       },
       { status: 500 }

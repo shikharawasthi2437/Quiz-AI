@@ -47,7 +47,7 @@ npm install
    GEMINI_API_KEY=your_actual_gemini_api_key
    ```
 
-   *(Optional)* Override the model with `GEMINI_MODEL=gemini-2.5-flash`.
+   *(Optional)* Override the model with `GEMINI_MODEL=gemini-3.5-flash-lite`.
 
 ### 3. Run the Development Server
 
