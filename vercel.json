@@ -1,0 +1,8 @@
+{
+  "framework": "nextjs",
+  "functions": {
+    "src/app/api/generate-quiz/route.js": {
+      "maxDuration": 60
+    }
+  }
+}

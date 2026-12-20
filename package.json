@@ -1,0 +1,25 @@
+{
+  "name": "pdfquiz-ai",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "lint": "next lint",
+    "copy-pdf-worker": "node -e \"const fs=require('fs');const p=require('path');const src=p.join('node_modules','pdfjs-dist','build','pdf.worker.min.mjs');const dst=p.join('public','pdf.worker.min.mjs');if(fs.existsSync(src)){fs.mkdirSync('public',{recursive:true});fs.copyFileSync(src,dst);console.log('Copied pdf.worker.min.mjs to public/');}else{console.warn('pdf.worker.min.mjs not found at',src);}\"",
+    "postinstall": "npm run copy-pdf-worker"
+  },
+  "dependencies": {
+    "@google/genai": "^3.12.0",
+    "lucide-react": "^1.94.0",
+    "next": "^16.5.3",
+    "pdfjs-dist": "^6.5.438",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "^4.3.5",
+    "tailwindcss": "^4.3.5"
+  }
+}
