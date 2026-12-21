@@ -1,4 +1,5 @@
 import { Inter } from 'next/font/google';
+import { Analytics } from '@vercel/analytics/next';
 import './globals.css';
 
 const inter = Inter({
@@ -18,6 +19,7 @@ export default function RootLayout({ children }) {
     <html lang="en" className={inter.variable}>
       <body className="font-sans antialiased bg-[#F8FAFC] text-[#0F172A] min-h-screen">
         {children}
+        <Analytics />
       </body>
     </html>
   );
